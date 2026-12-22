@@ -35,9 +35,16 @@
       ctx.lineJoin = 'round';
     }
 
+    // 그린 선들을 점 목록으로 저장 (Enter 때 원을 놓을 경로)
+    const strokes = [];
+    let current = null;
+    let circledUpTo = 0; // 이미 원을 만든 선의 개수
+
     canvas.addEventListener('pointerdown', (e) => {
       canvas.setPointerCapture(e.pointerId);
       last = { x: e.clientX, y: e.clientY };
+      current = [last];
+      strokes.push(current);
       ctx.beginPath();
       ctx.moveTo(last.x, last.y);
       ctx.lineTo(last.x, last.y);
@@ -50,11 +57,52 @@
       ctx.moveTo(last.x, last.y);
       ctx.lineTo(p.x, p.y);
       ctx.stroke();
+      current.push(p);
       last = p;
     });
-    const stop = () => { last = null; };
+    const stop = () => { last = null; current = null; };
     canvas.addEventListener('pointerup', stop);
     canvas.addEventListener('pointercancel', stop);
+
+    // 선을 따라 일정한 간격(SPACING)마다 위치를 뽑는다
+    const SPACING = 24;
+    const RADIUS = 8;
+    function pointsAlong(stroke) {
+      const out = [stroke[0]];
+      let carry = 0;
+      for (let i = 1; i < stroke.length; i++) {
+        const a = stroke[i - 1], b = stroke[i];
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        let d = SPACING - carry;
+        while (d <= len) {
+          const t = d / len;
+          out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+          d += SPACING;
+        }
+        carry = len - (d - SPACING);
+      }
+      return out;
+    }
+
+    // Enter: 아직 원이 없는 선들을 따라 원을 하나씩 차례로 그린다
+    addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.repeat) return;
+      const queue = [];
+      for (; circledUpTo < strokes.length; circledUpTo++) {
+        if (strokes[circledUpTo] === current) break; // 그리는 중인 선은 건너뜀
+        queue.push(...pointsAlong(strokes[circledUpTo]));
+      }
+      let i = 0;
+      (function step() {
+        for (let n = 0; n < 2 && i < queue.length; n++, i++) {
+          const p = queue[i];
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, RADIUS, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (i < queue.length) requestAnimationFrame(step);
+      })();
+    });
 
     addEventListener('resize', resize);
     resize();
