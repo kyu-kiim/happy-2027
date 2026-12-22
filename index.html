@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Happy 2027</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #E0603F; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }
     canvas { display: block; touch-action: none; }
   </style>
 </head>
@@ -20,13 +20,13 @@
     const LIGHT = '#CDCDCD';
 
     // ---- 패턴 규칙 ----
-    const STEP = 30;        // 덩어리를 놓는 간격(px)
-    const BASE_R = 24;      // 큰 원 기본 반지름
+    const STEP = 14;        // 원을 놓는 간격(px)
+    const BASE_R = 11;      // 원 반지름 → 획 너비 ≈ 원 두 개
     const STRIPE = 6;       // 줄무늬 주기(px): 빨강 3 + 회색 3
 
     // ---- 애니메이션 ----
     const POP_MS = 600;       // 원 하나가 튀어나오는 시간
-    const STAGGER_MS = 45;    // 다음 덩어리까지의 시간 차 (물결)
+    const STAGGER_MS = 22;    // 다음 원 쌍까지의 시간 차 (물결)
     const BOUNCE = 4;         // 튀어 오르는 정도 (4 ≈ 138%)
     const LINE_FADE_MS = 400; // 선이 사라지는 시간
 
@@ -98,29 +98,22 @@
       });
     }
 
-    // 규칙에 따라 원들을 만든다.
-    //  - 큰 회색 원: 선 위에, 크기가 사인 곡선을 따라 커졌다 작아짐
-    //  - 작은 회색 원: 좌우를 번갈아 바깥쪽으로 붙음 → 울퉁불퉁한 덩어리 윤곽
-    //  - 5번째마다: 한쪽으로 크게 부푼 혹
-    //  - 줄무늬 원: 4칸 주기로 (1번째 = 큰 원 안, 3번째 = 작은 원 안)
+    // 규칙에 따라 원들을 만든다 (획 너비 = 원 두 개).
+    //  - 회색 원: 선의 왼쪽·오른쪽에 하나씩 나란히, 크기는 아주 살짝만 출렁임
+    //  - 줄무늬 원: 4칸 주기로 왼쪽 → 오른쪽 번갈아 → 지그재그 무늬
     function buildGroup(stroke, now) {
       const light = [], red = [];
       stations(stroke).forEach((s, k) => {
         const t0 = now + k * STAGGER_MS;
-        const R = BASE_R * (1 + 0.35 * Math.sin(k * 0.9));
-        const side = k % 2 === 0 ? 1 : -1;
-        light.push({ x: s.x, y: s.y, r: R, start: t0 });
+        const R = BASE_R * (1 + 0.12 * Math.sin(k * 0.7));
+        const off = BASE_R * 0.7;
+        const left = { x: s.x + s.nx * off, y: s.y + s.ny * off };
+        const right = { x: s.x - s.nx * off, y: s.y - s.ny * off };
+        light.push({ ...left, r: R, start: t0 });
+        light.push({ ...right, r: R, start: t0 + 40 });
 
-        const sr = R * 0.6, sd = R * 0.85 * side;
-        const sat = { x: s.x + s.nx * sd, y: s.y + s.ny * sd, r: sr, start: t0 + 70 };
-        light.push(sat);
-
-        if (k % 5 === 2) {
-          const hd = R * 1.15 * -side;
-          light.push({ x: s.x + s.nx * hd, y: s.y + s.ny * hd, r: R * 0.75, start: t0 + 120 });
-        }
-        if (k % 4 === 1) red.push({ x: s.x, y: s.y, r: R * 0.62, start: t0 + 160 });
-        if (k % 4 === 3) red.push({ x: sat.x, y: sat.y, r: sr * 0.62, start: t0 + 200 });
+        if (k % 4 === 0) red.push({ ...left, r: R * 0.7, start: t0 + 120 });
+        if (k % 4 === 2) red.push({ ...right, r: R * 0.7, start: t0 + 160 });
       });
       const last = Math.max(...light.concat(red).map((c) => c.start));
       return { light, red, doneAt: last + POP_MS };
@@ -197,7 +190,7 @@
         if (drawGroup(ctx, g, now) || now < g.doneAt) busy = true;
       }
 
-      ctx.strokeStyle = LIGHT;
+      ctx.strokeStyle = '#888';
       ctx.lineWidth = 2;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
