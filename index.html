@@ -6,36 +6,47 @@
   <title>Happy 2027</title>
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }
-    canvas { display: block; touch-action: none; }
+    canvas { display: block; position: absolute; top: 0; left: 0; touch-action: none; }
+    #dots { pointer-events: none; }
   </style>
 </head>
 <body>
+  <!-- 선은 남겨 두는 판(c), 원은 매 프레임 다시 그리는 판(dots) -->
   <canvas id="c"></canvas>
+  <canvas id="dots"></canvas>
   <script>
     const canvas = document.getElementById('c');
     const ctx = canvas.getContext('2d');
+    const dots = document.getElementById('dots');
+    const dctx = dots.getContext('2d');
+    const COLOR = '#888';
     let last = null;
 
     function resize() {
       const dpr = window.devicePixelRatio || 1;
+      // 선 판: 기존 그림을 보존하며 크기 변경
       const snapshot = document.createElement('canvas');
       snapshot.width = canvas.width;
       snapshot.height = canvas.height;
       if (canvas.width) snapshot.getContext('2d').drawImage(canvas, 0, 0);
-      canvas.width = innerWidth * dpr;
-      canvas.height = innerHeight * dpr;
-      canvas.style.width = innerWidth + 'px';
-      canvas.style.height = innerHeight + 'px';
+      for (const cv of [canvas, dots]) {
+        cv.width = innerWidth * dpr;
+        cv.height = innerHeight * dpr;
+        cv.style.width = innerWidth + 'px';
+        cv.style.height = innerHeight + 'px';
+      }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       if (snapshot.width) ctx.drawImage(snapshot, 0, 0);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.strokeStyle = '#888';
+      ctx.strokeStyle = COLOR;
       ctx.lineWidth = 2;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
+      dctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawDots(performance.now());
     }
 
-    // 그린 선들을 점 목록으로 저장 (Enter 때 원을 놓을 경로)
+    // ---- 선 그리기 (마우스 버튼을 누른 동안만) ----
     const strokes = [];
     let current = null;
     let circledUpTo = 0; // 이미 원을 만든 선의 개수
@@ -64,9 +75,15 @@
     canvas.addEventListener('pointerup', stop);
     canvas.addEventListener('pointercancel', stop);
 
-    // 선을 따라 일정한 간격(SPACING)마다 위치를 뽑는다
-    const SPACING = 24;
-    const RADIUS = 8;
+    // ---- 원 ----
+    const SPACING = 24;   // 원 사이 간격(px)
+    const RADIUS = 8;     // 원 반지름(px)
+    const POP_MS = 450;   // 원 하나가 튀어나오는 시간
+    const STAGGER_MS = 35; // 다음 원이 시작되기까지의 시간 차 (물결)
+    const circles = [];   // { x, y, start }
+    let animating = false;
+
+    // 선을 따라 일정한 간격마다 위치를 뽑는다
     function pointsAlong(stroke) {
       const out = [stroke[0]];
       let carry = 0;
@@ -84,24 +101,50 @@
       return out;
     }
 
-    // Enter: 아직 원이 없는 선들을 따라 원을 하나씩 차례로 그린다
+    // 0 → 약 1.2 → 1 로 튀어나오는 이징 (easeOutBack)
+    function popScale(t) {
+      if (t <= 0) return 0;
+      if (t >= 1) return 1;
+      const s = 2.2, u = t - 1;
+      return 1 + u * u * ((s + 1) * u + s);
+    }
+
+    function drawDots(now) {
+      dctx.clearRect(0, 0, innerWidth, innerHeight);
+      dctx.fillStyle = COLOR;
+      let busy = false;
+      for (const c of circles) {
+        const t = (now - c.start) / POP_MS;
+        if (t < 1) busy = true;
+        const r = RADIUS * popScale(t);
+        if (r <= 0) continue;
+        dctx.beginPath();
+        dctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+        dctx.fill();
+      }
+      return busy;
+    }
+
+    function tick(now) {
+      if (drawDots(now)) requestAnimationFrame(tick);
+      else animating = false;
+    }
+
+    // Enter: 아직 원이 없는 선들을 따라 원이 물결처럼 차례로 튀어나온다
     addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.repeat) return;
-      const queue = [];
+      const now = performance.now();
+      let k = 0;
       for (; circledUpTo < strokes.length; circledUpTo++) {
         if (strokes[circledUpTo] === current) break; // 그리는 중인 선은 건너뜀
-        queue.push(...pointsAlong(strokes[circledUpTo]));
-      }
-      let i = 0;
-      (function step() {
-        for (let n = 0; n < 2 && i < queue.length; n++, i++) {
-          const p = queue[i];
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, RADIUS, 0, Math.PI * 2);
-          ctx.stroke();
+        for (const p of pointsAlong(strokes[circledUpTo])) {
+          circles.push({ x: p.x, y: p.y, start: now + k++ * STAGGER_MS });
         }
-        if (i < queue.length) requestAnimationFrame(step);
-      })();
+      }
+      if (k && !animating) {
+        animating = true;
+        requestAnimationFrame(tick);
+      }
     });
 
     addEventListener('resize', resize);
