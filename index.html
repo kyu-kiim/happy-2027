@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Happy 2027</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #E0603F; }
     canvas { display: block; touch-action: none; }
   </style>
 </head>
@@ -20,8 +20,8 @@
     const LIGHT = '#CDCDCD';
 
     // ---- 패턴 규칙 ----
-    const STEP = 14;        // 원을 놓는 간격(px)
-    const BASE_R = 11;      // 원 반지름 → 획 너비 ≈ 원 두 개
+    const STEP = 18;        // 양을 놓는 간격(px)
+    const BASE_R = 12;      // 양 몸통 반지름 → 획 너비 ≈ 양 두 마리
     const STRIPE = 6;       // 줄무늬 주기(px): 빨강 3 + 회색 3
 
     // ---- 애니메이션 ----
@@ -98,25 +98,46 @@
       });
     }
 
-    // 규칙에 따라 원들을 만든다 (획 너비 = 원 두 개).
-    //  - 회색 원: 선의 왼쪽·오른쪽에 하나씩 나란히, 크기는 아주 살짝만 출렁임
-    //  - 줄무늬 원: 4칸 주기로 왼쪽 → 오른쪽 번갈아 → 지그재그 무늬
+    // 규칙에 따라 양떼를 만든다 (획 너비 = 양 두 마리).
+    //  - 흰 양: 선의 왼쪽·오른쪽에 한 마리씩 나란히, 크기는 아주 살짝만 출렁임
+    //  - 빨간(줄무늬) 양: 4칸 주기로 왼쪽 → 오른쪽 번갈아 흰 양 자리를 차지 → 지그재그 무늬
+    //  - 모든 양은 선이 그려진 방향(앞)을 바라본다
     function buildGroup(stroke, now) {
       const light = [], red = [];
       stations(stroke).forEach((s, k) => {
         const t0 = now + k * STAGGER_MS;
         const R = BASE_R * (1 + 0.12 * Math.sin(k * 0.7));
         const off = BASE_R * 0.7;
-        const left = { x: s.x + s.nx * off, y: s.y + s.ny * off };
-        const right = { x: s.x - s.nx * off, y: s.y - s.ny * off };
-        light.push({ ...left, r: R, start: t0 });
-        light.push({ ...right, r: R, start: t0 + 40 });
-
-        if (k % 4 === 0) red.push({ ...left, r: R * 0.7, start: t0 + 120 });
-        if (k % 4 === 2) red.push({ ...right, r: R * 0.7, start: t0 + 160 });
+        const dir = { tx: s.ny, ty: -s.nx };
+        const left = { x: s.x + s.nx * off, y: s.y + s.ny * off, ...dir };
+        const right = { x: s.x - s.nx * off, y: s.y - s.ny * off, ...dir };
+        (k % 4 === 0 ? red : light).push({ ...left, r: R, start: t0 });
+        (k % 4 === 2 ? red : light).push({ ...right, r: R, start: t0 + 40 });
       });
       const last = Math.max(...light.concat(red).map((c) => c.start));
       return { light, red, doneAt: last + POP_MS };
+    }
+
+    // 양 머리: 몸통 앞쪽 가장자리에 걸친 타원 + 양옆으로 뻗은 귀 두 개
+    function sheepHead(c, o, r, color) {
+      const ang = Math.atan2(o.ty, o.tx);
+      c.save();
+      c.translate(o.x + o.tx * r * 0.78, o.y + o.ty * r * 0.78);
+      c.rotate(ang);
+      c.fillStyle = color;
+      // 흰 머리는 줄무늬 몸통 위에서 묻히지 않도록 빨간 테두리를 두른다
+      const outline = color === LIGHT;
+      c.strokeStyle = RED;
+      c.lineWidth = Math.max(1, r * 0.12);
+      const shape = (ex, ey, rx, ry, rot) => {
+        c.beginPath();
+        c.ellipse(ex, ey, rx, ry, rot, 0, Math.PI * 2);
+        if (outline) c.stroke();
+        c.fill();
+      };
+      for (const side of [-1, 1]) shape(-r * 0.12, side * r * 0.36, r * 0.2, r * 0.1, side * 0.5);
+      shape(r * 0.05, 0, r * 0.4, r * 0.28, 0);
+      c.restore();
     }
 
     // 0 → 크게 튀어 오름 → 1 (easeOutBack)
@@ -142,24 +163,33 @@
       c.restore();
     }
 
-    // 묶음 하나 그리기: 회색 원 전부 → 줄무늬 원 전부 (규칙적인 겹침 순서)
+    // 묶음 하나 그리기: 흰 몸통 전부 → 빨간 몸통 전부 → 머리 전부 (규칙적인 겹침 순서)
     function drawGroup(c, g, now) {
       let busy = false;
-      c.fillStyle = LIGHT;
-      for (const o of g.light) {
+      const size = (o) => {
         const t = (now - o.start) / POP_MS;
         if (t < 1) busy = true;
-        const r = o.r * popScale(t);
+        return o.r * popScale(t);
+      };
+      c.fillStyle = LIGHT;
+      for (const o of g.light) {
+        const r = size(o);
         if (r <= 0) continue;
         c.beginPath();
         c.arc(o.x, o.y, r, 0, Math.PI * 2);
         c.fill();
       }
       for (const o of g.red) {
-        const t = (now - o.start) / POP_MS;
-        if (t < 1) busy = true;
-        const r = o.r * popScale(t);
+        const r = size(o);
         if (r > 0) stripedCircle(c, o.x, o.y, r);
+      }
+      for (const o of g.light) {
+        const r = size(o);
+        if (r > 0) sheepHead(c, o, r, RED);   // 흰 양 → 빨간 머리
+      }
+      for (const o of g.red) {
+        const r = size(o);
+        if (r > 0) sheepHead(c, o, r, LIGHT); // 빨간 양 → 흰 머리
       }
       return busy;
     }
@@ -190,7 +220,7 @@
         if (drawGroup(ctx, g, now) || now < g.doneAt) busy = true;
       }
 
-      ctx.strokeStyle = '#888';
+      ctx.strokeStyle = LIGHT;
       ctx.lineWidth = 2;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
