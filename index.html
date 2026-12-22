@@ -17,7 +17,7 @@
 
     // ---- 색 ----
     const RED = '#E0603F';
-    const LIGHT = '#CDCDCD';
+    const LIGHT = '#FFFFFF';
 
     // ---- 패턴 규칙 ----
     const STEP = 18;        // 양을 놓는 간격(px)
@@ -110,7 +110,9 @@
         const off = BASE_R * 0.7;
         const dir = { tx: s.ny, ty: -s.nx };
         const left = { x: s.x + s.nx * off, y: s.y + s.ny * off, ...dir };
-        const right = { x: s.x - s.nx * off, y: s.y - s.ny * off, ...dir };
+        // 오른쪽 줄은 반 칸 앞으로 → 두 줄이 벽돌처럼 살짝 지그재그
+        const shift = STEP * 0.5;
+        const right = { x: s.x - s.nx * off + dir.tx * shift, y: s.y - s.ny * off + dir.ty * shift, ...dir };
         (k % 4 === 0 ? red : light).push({ ...left, r: R, start: t0 });
         (k % 4 === 2 ? red : light).push({ ...right, r: R, start: t0 + 40 });
       });
