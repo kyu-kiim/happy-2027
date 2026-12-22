@@ -54,6 +54,7 @@
 
     // ---- 선 그리기 (마우스 버튼을 누른 동안만) ----
     canvas.addEventListener('pointerdown', (e) => {
+      unlockAudio();
       canvas.setPointerCapture(e.pointerId);
       current = [{ x: e.clientX, y: e.clientY }];
       requestDraw();
@@ -76,22 +77,37 @@
     }
 
     // ---- 양 울음소리: 녹음된 소리 4개 중 하나를 무작위로, 선 하나당 한 번 ----
-    const SHEEP_SOUNDS = [
+    // Web Audio로 한 번 불러 두고 매번 새로 재생 → 브라우저와 상관없이 선마다 확실히 울림
+    const SOUND_FILES = [
       'sounds/sheeplings.mp3',
       'sounds/monsheep.mp3',
       'sounds/sheep.mp3',
       'sounds/small-sheep.mp3',
-    ].map((src) => {
-      const a = new Audio(src);
-      a.preload = 'auto';
-      return a;
-    });
+    ];
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const audio = new AC();
+    let buffers = [];
+    Promise.all(SOUND_FILES.map((src) =>
+      fetch(src)
+        .then((r) => r.arrayBuffer())
+        .then((data) => new Promise((ok, fail) => audio.decodeAudioData(data, ok, fail)))
+        .catch(() => null)
+    )).then((list) => { buffers = list.filter(Boolean); });
+
+    // 브라우저는 사용자 동작 안에서만 소리를 허락하므로, 누를 때마다 깨워 둔다
+    function unlockAudio() {
+      if (audio.state !== 'running') audio.resume();
+    }
 
     function playBleat() {
-      const base = SHEEP_SOUNDS[Math.floor(Math.random() * SHEEP_SOUNDS.length)];
-      const a = base.cloneNode(); // 여러 번 연달아 그려도 소리가 겹쳐서 날 수 있도록
-      a.volume = 0.8;
-      a.play().catch(() => {});
+      unlockAudio();
+      if (!buffers.length) return;
+      const src = audio.createBufferSource();
+      src.buffer = buffers[Math.floor(Math.random() * buffers.length)];
+      const gain = audio.createGain();
+      gain.gain.value = 0.8;
+      src.connect(gain).connect(audio.destination);
+      src.start();
     }
     canvas.addEventListener('pointerup', finish);
     canvas.addEventListener('pointercancel', finish);
