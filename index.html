@@ -54,6 +54,7 @@
 
     // ---- 선 그리기 (마우스 버튼을 누른 동안만) ----
     canvas.addEventListener('pointerdown', (e) => {
+      unlockAudio();
       canvas.setPointerCapture(e.pointerId);
       current = [{ x: e.clientX, y: e.clientY }];
       requestDraw();
@@ -71,7 +72,76 @@
       const group = buildGroup(stroke, now);
       active.push(group);
       fading.push({ points: stroke, start: now, end: group.doneAt - POP_MS / 2 });
+      scheduleBleats(group, now);
       requestDraw();
+    }
+
+    // ---- 양 울음소리 (Web Audio로 직접 합성, 외부 파일 없음) ----
+    const BLEAT_GAP_MS = 140;   // 울음 사이 최소 간격
+    const BLEAT_MAX = 12;       // 선 하나당 최대 울음 수
+    const BLEAT_PITCH = [1, 1.12, 0.92, 1.25]; // 음높이 규칙 (차례로 반복)
+    let audio = null;
+
+    function unlockAudio() {
+      if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+    }
+
+    // 양이 튀어나오는 순간에 맞춰 울음을 예약: 줄무늬 양이 나올 때마다, 간격을 두고
+    function scheduleBleats(group, now) {
+      if (!audio) return;
+      let lastAt = -Infinity, n = 0;
+      for (const o of group.red) {
+        if (n >= BLEAT_MAX) break;
+        if (o.start - lastAt < BLEAT_GAP_MS) continue;
+        bleat(audio.currentTime + (o.start - now) / 1000, 400 * BLEAT_PITCH[n % BLEAT_PITCH.length]);
+        lastAt = o.start;
+        n++;
+      }
+    }
+
+    // "매애~" 한 번: 톱니파 + 떨림(7Hz) + 모음 'ㅐ' 포먼트 필터 + 살짝 내려가는 음
+    function bleat(t, f0) {
+      const dur = 0.55;
+      const out = audio.createGain();
+      out.gain.setValueAtTime(0, t);
+      out.gain.linearRampToValueAtTime(0.22, t + 0.04);
+      out.gain.setValueAtTime(0.22, t + dur * 0.6);
+      out.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      out.connect(audio.destination);
+
+      const osc = audio.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f0 * 1.04, t);
+      osc.frequency.linearRampToValueAtTime(f0 * 0.86, t + dur);
+
+      // 염소·양 특유의 "에-에-에" 떨림: 음량과 음높이를 함께 흔든다
+      const trem = audio.createGain();
+      trem.gain.value = 0.6;
+      const lfo = audio.createOscillator();
+      lfo.frequency.value = 7;
+      const lfoAmp = audio.createGain();
+      lfoAmp.gain.value = 0.4;
+      lfo.connect(lfoAmp).connect(trem.gain);
+      const lfoPitch = audio.createGain();
+      lfoPitch.gain.value = f0 * 0.03;
+      lfo.connect(lfoPitch).connect(osc.frequency);
+
+      osc.connect(trem);
+      for (const [freq, q, g] of [[800, 6, 1], [1200, 8, 0.6], [2700, 10, 0.25]]) {
+        const bp = audio.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = freq;
+        bp.Q.value = q;
+        const gain = audio.createGain();
+        gain.gain.value = g;
+        trem.connect(bp).connect(gain).connect(out);
+      }
+
+      osc.start(t);
+      lfo.start(t);
+      osc.stop(t + dur + 0.05);
+      lfo.stop(t + dur + 0.05);
     }
     canvas.addEventListener('pointerup', finish);
     canvas.addEventListener('pointercancel', finish);
