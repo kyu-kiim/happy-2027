@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Happy 2027</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #E0603F; }
     canvas { display: block; touch-action: none; }
   </style>
 </head>
@@ -14,27 +14,41 @@
   <script>
     const canvas = document.getElementById('c');
     const ctx = canvas.getContext('2d');
-    const COLOR = '#888';
 
-    const SPACING = 24;     // 원 사이 간격(px)
-    const RADIUS = 8;       // 원 반지름(px)
-    const POP_MS = 600;     // 원 하나가 튀어나오는 시간
-    const STAGGER_MS = 35;  // 다음 원이 시작되기까지의 시간 차 (물결)
-    const BOUNCE = 4;       // 튀어 오르는 정도 (클수록 더 크게 튐, 4 ≈ 138%)
+    // ---- 색 ----
+    const RED = '#E0603F';
+    const LIGHT = '#CDCDCD';
+
+    // ---- 패턴 규칙 ----
+    const STEP = 30;        // 덩어리를 놓는 간격(px)
+    const BASE_R = 24;      // 큰 원 기본 반지름
+    const STRIPE = 6;       // 줄무늬 주기(px): 빨강 3 + 회색 3
+
+    // ---- 애니메이션 ----
+    const POP_MS = 600;       // 원 하나가 튀어나오는 시간
+    const STAGGER_MS = 45;    // 다음 덩어리까지의 시간 차 (물결)
+    const BOUNCE = 4;         // 튀어 오르는 정도 (4 ≈ 138%)
     const LINE_FADE_MS = 400; // 선이 사라지는 시간
 
-    let current = null;      // 지금 그리는 선 (점 목록)
-    const fading = [];       // 사라지는 중인 선 { points, start, end }
-    const circles = [];      // { x, y, start }
+    let current = null;   // 지금 그리는 선
+    const fading = [];    // 사라지는 중인 선
+    const active = [];    // 애니메이션 중인 덩어리 묶음 (선 하나당 하나)
+    const settled = [];   // 다 끝난 묶음 (baked 캔버스에 구워 둠)
+    const baked = document.createElement('canvas');
+    const bctx = baked.getContext('2d');
     let rafId = 0;
 
     function resize() {
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = innerWidth * dpr;
-      canvas.height = innerHeight * dpr;
+      for (const cv of [canvas, baked]) {
+        cv.width = innerWidth * dpr;
+        cv.height = innerHeight * dpr;
+      }
       canvas.style.width = innerWidth + 'px';
       canvas.style.height = innerHeight + 'px';
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      for (const g of settled) drawGroup(bctx, g, Infinity);
       requestDraw();
     }
 
@@ -49,37 +63,67 @@
       current.push({ x: e.clientX, y: e.clientY });
       requestDraw();
     });
-    // 선 그리기가 끝나면: 선을 따라 원이 물결처럼 튀어나오고, 선은 사라진다
     function finish() {
       if (!current) return;
       const stroke = current;
       current = null;
       const now = performance.now();
-      const pts = pointsAlong(stroke);
-      pts.forEach((p, k) => circles.push({ x: p.x, y: p.y, start: now + k * STAGGER_MS }));
-      const waveMs = pts.length * STAGGER_MS;
-      fading.push({ points: stroke, start: now, end: now + Math.max(LINE_FADE_MS, waveMs) });
+      const group = buildGroup(stroke, now);
+      active.push(group);
+      fading.push({ points: stroke, start: now, end: group.doneAt - POP_MS / 2 });
       requestDraw();
     }
     canvas.addEventListener('pointerup', finish);
     canvas.addEventListener('pointercancel', finish);
 
-    // 선을 따라 일정한 간격마다 위치를 뽑는다
-    function pointsAlong(stroke) {
-      const out = [stroke[0]];
+    // 선을 따라 STEP 간격으로 위치와 방향(법선)을 뽑는다
+    function stations(stroke) {
+      const pts = [stroke[0]];
       let carry = 0;
       for (let i = 1; i < stroke.length; i++) {
         const a = stroke[i - 1], b = stroke[i];
         const len = Math.hypot(b.x - a.x, b.y - a.y);
-        let d = SPACING - carry;
+        let d = STEP - carry;
         while (d <= len) {
           const t = d / len;
-          out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-          d += SPACING;
+          pts.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+          d += STEP;
         }
-        carry = len - (d - SPACING);
+        carry = len - (d - STEP);
       }
-      return out;
+      return pts.map((p, i) => {
+        const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        return { x: p.x, y: p.y, nx: -(b.y - a.y) / len, ny: (b.x - a.x) / len };
+      });
+    }
+
+    // 규칙에 따라 원들을 만든다.
+    //  - 큰 회색 원: 선 위에, 크기가 사인 곡선을 따라 커졌다 작아짐
+    //  - 작은 회색 원: 좌우를 번갈아 바깥쪽으로 붙음 → 울퉁불퉁한 덩어리 윤곽
+    //  - 5번째마다: 한쪽으로 크게 부푼 혹
+    //  - 줄무늬 원: 4칸 주기로 (1번째 = 큰 원 안, 3번째 = 작은 원 안)
+    function buildGroup(stroke, now) {
+      const light = [], red = [];
+      stations(stroke).forEach((s, k) => {
+        const t0 = now + k * STAGGER_MS;
+        const R = BASE_R * (1 + 0.35 * Math.sin(k * 0.9));
+        const side = k % 2 === 0 ? 1 : -1;
+        light.push({ x: s.x, y: s.y, r: R, start: t0 });
+
+        const sr = R * 0.6, sd = R * 0.85 * side;
+        const sat = { x: s.x + s.nx * sd, y: s.y + s.ny * sd, r: sr, start: t0 + 70 };
+        light.push(sat);
+
+        if (k % 5 === 2) {
+          const hd = R * 1.15 * -side;
+          light.push({ x: s.x + s.nx * hd, y: s.y + s.ny * hd, r: R * 0.75, start: t0 + 120 });
+        }
+        if (k % 4 === 1) red.push({ x: s.x, y: s.y, r: R * 0.62, start: t0 + 160 });
+        if (k % 4 === 3) red.push({ x: sat.x, y: sat.y, r: sr * 0.62, start: t0 + 200 });
+      });
+      const last = Math.max(...light.concat(red).map((c) => c.start));
+      return { light, red, doneAt: last + POP_MS };
     }
 
     // 0 → 크게 튀어 오름 → 1 (easeOutBack)
@@ -90,6 +134,43 @@
       return 1 + u * u * ((BOUNCE + 1) * u + BOUNCE);
     }
 
+    // 줄무늬 원: 빨간 바탕에 회색 세로줄. 줄은 화면 기준으로 정렬되어 모든 원이 같은 무늬를 공유
+    function stripedCircle(c, x, y, r) {
+      c.save();
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.clip();
+      c.fillStyle = RED;
+      c.fillRect(x - r, y - r, r * 2, r * 2);
+      c.fillStyle = LIGHT;
+      for (let sx = Math.floor((x - r) / STRIPE) * STRIPE; sx < x + r; sx += STRIPE) {
+        c.fillRect(sx, y - r, STRIPE / 2, r * 2);
+      }
+      c.restore();
+    }
+
+    // 묶음 하나 그리기: 회색 원 전부 → 줄무늬 원 전부 (규칙적인 겹침 순서)
+    function drawGroup(c, g, now) {
+      let busy = false;
+      c.fillStyle = LIGHT;
+      for (const o of g.light) {
+        const t = (now - o.start) / POP_MS;
+        if (t < 1) busy = true;
+        const r = o.r * popScale(t);
+        if (r <= 0) continue;
+        c.beginPath();
+        c.arc(o.x, o.y, r, 0, Math.PI * 2);
+        c.fill();
+      }
+      for (const o of g.red) {
+        const t = (now - o.start) / POP_MS;
+        if (t < 1) busy = true;
+        const r = o.r * popScale(t);
+        if (r > 0) stripedCircle(c, o.x, o.y, r);
+      }
+      return busy;
+    }
+
     function strokePath(points) {
       ctx.beginPath();
       ctx.moveTo(points[0].x, points[0].y);
@@ -97,16 +178,29 @@
       ctx.stroke();
     }
 
-    // 한 프레임 그리기. 아직 움직이는 것이 있으면 true
     function draw(now) {
       ctx.clearRect(0, 0, innerWidth, innerHeight);
-      ctx.strokeStyle = COLOR;
-      ctx.fillStyle = COLOR;
+      ctx.drawImage(baked, 0, 0, innerWidth, innerHeight);
+      let busy = false;
+
+      for (let i = 0; i < active.length; i++) {
+        const g = active[i];
+        if (now >= g.doneAt && i === 0) {
+          // 다 끝난 묶음은 구워 두고 목록에서 뺀다 (순서 유지를 위해 앞에서부터)
+          drawGroup(bctx, g, Infinity);
+          settled.push(g);
+          active.shift();
+          i--;
+          ctx.drawImage(baked, 0, 0, innerWidth, innerHeight);
+          continue;
+        }
+        if (drawGroup(ctx, g, now) || now < g.doneAt) busy = true;
+      }
+
+      ctx.strokeStyle = LIGHT;
       ctx.lineWidth = 2;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      let busy = false;
-
       for (let i = fading.length - 1; i >= 0; i--) {
         const f = fading[i];
         const t = (now - f.start) / (f.end - f.start);
@@ -117,17 +211,7 @@
       }
       ctx.globalAlpha = 1;
       if (current) strokePath(current);
-
-      for (const c of circles) {
-        const t = (now - c.start) / POP_MS;
-        if (t < 1) busy = true;
-        const r = RADIUS * popScale(t);
-        if (r <= 0) continue;
-        ctx.beginPath();
-        ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      return busy;
+      return busy || active.length > 0;
     }
 
     function requestDraw() {
