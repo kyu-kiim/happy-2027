@@ -35,17 +35,26 @@
       ctx.lineJoin = 'round';
     }
 
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      last = { x: e.clientX, y: e.clientY };
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(last.x, last.y);
+      ctx.stroke();
+    });
     canvas.addEventListener('pointermove', (e) => {
+      if (!last) return;
       const p = { x: e.clientX, y: e.clientY };
-      if (last) {
-        ctx.beginPath();
-        ctx.moveTo(last.x, last.y);
-        ctx.lineTo(p.x, p.y);
-        ctx.stroke();
-      }
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
       last = p;
     });
-    canvas.addEventListener('pointerleave', () => { last = null; });
+    const stop = () => { last = null; };
+    canvas.addEventListener('pointerup', stop);
+    canvas.addEventListener('pointercancel', stop);
 
     addEventListener('resize', resize);
     resize();
